@@ -1,9 +1,11 @@
 package hei.school;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -96,10 +98,10 @@ public class SubmissionController {
         result.put("submittedAt", submittedAt);
         result.put("late", submittedAt.toLocalDate().isAfter(deadline));
         if (row.get("raw_points") != null) {
-            double raw = ((BigDecimal) row.get("raw_points")).doubleValue();
-            double max = ((BigDecimal) row.get("max_points")).doubleValue();
-            result.put("rawPoints", raw);
-            result.put("grade", Math.round(raw / max * 20 * 10) / 10.0);
+            BigDecimal raw = (BigDecimal) row.get("raw_points");
+            BigDecimal max = (BigDecimal) row.get("max_points");
+            result.put("rawPoints", raw.doubleValue());
+            result.put("grade", gradeOutOf20(raw, max, deadline, submittedAt));
             result.put("feedback", row.get("feedback"));
         }
         return ResponseEntity.ok(result);
@@ -131,11 +133,11 @@ public class SubmissionController {
                 points, feedback, id);
 
         // grade out of 20
-        double grade = Math.round(points / max * 20 * 10) / 10.0;
-
         LocalDate deadline = ((java.sql.Date) row.get("deadline")).toLocalDate();
         LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
         boolean late = submittedAt.toLocalDate().isAfter(deadline);
+        BigDecimal grade = gradeOutOf20(BigDecimal.valueOf(points), (BigDecimal) row.get("max_points"),
+                deadline, submittedAt);
 
         // notify the student by email
         String fullName = (String) row.get("full_name");
@@ -163,5 +165,34 @@ public class SubmissionController {
         result.put("late", late);
         result.put("feedback", feedback);
         return ResponseEntity.ok(result);
+    }
+
+    private static final BigDecimal GRADE_SCALE = new BigDecimal("20");
+
+    private static final BigDecimal PENALTY_PER_DAY = new BigDecimal("0.10");
+
+    private static final int MAX_PENALTY_DAYS = 5;
+
+    // Jours de retard entamés : 0 si la soumission est rendue le jour de
+    // l'échéance ou avant, sinon le nombre de jours écoulés depuis l'échéance.
+    private static int daysLate(LocalDate deadline, LocalDateTime submittedAt) {
+        if (!submittedAt.toLocalDate().isAfter(deadline)) {
+            return 0;
+        }
+        return (int) ChronoUnit.DAYS.between(deadline, submittedAt.toLocalDate());
+    }
+
+    // Note sur 20, moins 10 % par jour de retard entamé, plafonnée à -50 %,
+    // et jamais négative.
+    private static BigDecimal gradeOutOf20(BigDecimal rawPoints, BigDecimal maxPoints,
+            LocalDate deadline, LocalDateTime submittedAt) {
+        int days = Math.min(daysLate(deadline, submittedAt), MAX_PENALTY_DAYS);
+        BigDecimal factor = BigDecimal.ONE
+                .subtract(PENALTY_PER_DAY.multiply(BigDecimal.valueOf(days)));
+        BigDecimal grade = rawPoints.multiply(GRADE_SCALE)
+                .divide(maxPoints, 10, RoundingMode.HALF_UP)
+                .multiply(factor)
+                .setScale(1, RoundingMode.HALF_UP);
+        return grade.signum() < 0 ? BigDecimal.ZERO.setScale(1) : grade;
     }
 }

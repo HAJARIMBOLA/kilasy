@@ -6,6 +6,7 @@ import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -63,7 +64,7 @@ public class GradeReport {
                 } else {
                     BigDecimal raw = (BigDecimal) row.get("raw_points");
                     BigDecimal max = (BigDecimal) row.get("max_points");
-                    BigDecimal grade = raw.multiply(new BigDecimal("20")).divide(max, 1, RoundingMode.HALF_UP);
+                    BigDecimal grade = gradeOutOf20(raw, max, deadline, submittedAt);
                     line.put("status", "CORRIGÉ");
                     line.put("grade", grade);
                     line.put("feedback", row.get("feedback"));
@@ -82,5 +83,34 @@ public class GradeReport {
         report.put("exercises", lines);
         report.put("average", graded == 0 ? null : total.divide(new BigDecimal(graded), 2, RoundingMode.HALF_UP));
         return report;
+    }
+
+    private static final BigDecimal GRADE_SCALE = new BigDecimal("20");
+
+    private static final BigDecimal PENALTY_PER_DAY = new BigDecimal("0.10");
+
+    private static final int MAX_PENALTY_DAYS = 5;
+
+    // Jours de retard entamés : 0 si la soumission est rendue le jour de
+    // l'échéance ou avant, sinon le nombre de jours écoulés depuis l'échéance.
+    private static int daysLate(LocalDate deadline, LocalDateTime submittedAt) {
+        if (!submittedAt.toLocalDate().isAfter(deadline)) {
+            return 0;
+        }
+        return (int) ChronoUnit.DAYS.between(deadline, submittedAt.toLocalDate());
+    }
+
+    // Note sur 20, moins 10 % par jour de retard entamé, plafonnée à -50 %,
+    // et jamais négative.
+    private static BigDecimal gradeOutOf20(BigDecimal rawPoints, BigDecimal maxPoints,
+            LocalDate deadline, LocalDateTime submittedAt) {
+        int days = Math.min(daysLate(deadline, submittedAt), MAX_PENALTY_DAYS);
+        BigDecimal factor = BigDecimal.ONE
+                .subtract(PENALTY_PER_DAY.multiply(BigDecimal.valueOf(days)));
+        BigDecimal grade = rawPoints.multiply(GRADE_SCALE)
+                .divide(maxPoints, 10, RoundingMode.HALF_UP)
+                .multiply(factor)
+                .setScale(1, RoundingMode.HALF_UP);
+        return grade.signum() < 0 ? BigDecimal.ZERO.setScale(1) : grade;
     }
 }
