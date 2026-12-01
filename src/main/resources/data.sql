@@ -12,10 +12,10 @@ INSERT INTO student (id, reference, full_name, email, phone, cohort) VALUES (6, 
 
 -- Exercises (ids 1 to 5)
 INSERT INTO exercise (id, teacher_id, title, description, max_points, deadline) VALUES (1, 1, 'Tri à bulles', 'Implémenter le tri à bulles sur un tableau d''entiers, puis mesurer le nombre d''échanges.', 20, '2026-11-10') ON CONFLICT (id) DO NOTHING;
-INSERT INTO exercise (id, teacher_id, title, description, max_points, deadline) VALUES (2, 1, 'Pile et file', 'Implémenter une pile et une file à partir d''une liste chaînée.', 10, '2026-11-14') ON CONFLICT (id) DO NOTHING;
+INSERT INTO exercise (id, teacher_id, title, description, max_points, deadline, duration_minutes) VALUES (2, 1, 'Pile et file', 'Implémenter une pile et une file à partir d''une liste chaînée.', 10, '2026-11-14', 60) ON CONFLICT (id) DO NOTHING;
 INSERT INTO exercise (id, teacher_id, title, description, max_points, deadline) VALUES (3, 2, 'Requêtes SQL avec jointures', 'Écrire les douze requêtes demandées sur la base des bibliothèques municipales.', 40, '2026-11-17') ON CONFLICT (id) DO NOTHING;
 INSERT INTO exercise (id, teacher_id, title, description, max_points, deadline) VALUES (4, 2, 'API REST de réservation', 'Exposer une API REST de réservation de terrains de sport.', 20, '2027-01-15') ON CONFLICT (id) DO NOTHING;
-INSERT INTO exercise (id, teacher_id, title, description, max_points, deadline) VALUES (5, 1, 'FizzBuzz piloté par les tests', 'Écrire FizzBuzz en commençant par les tests.', 20, '2027-02-01') ON CONFLICT (id) DO NOTHING;
+INSERT INTO exercise (id, teacher_id, title, description, max_points, deadline, duration_minutes) VALUES (5, 1, 'FizzBuzz piloté par les tests', 'Écrire FizzBuzz en commençant par les tests.', 20, NULL, 45) ON CONFLICT (id) DO NOTHING;
 
 -- Submissions: Bubble sort (deadline 10/11, max 20)
 INSERT INTO submission (id, exercise_id, student_id, content, submitted_at, raw_points, feedback, graded_at) VALUES (1, 1, 1, 'public class BubbleSort { /* ... */ }', '2026-11-09 18:00:00', 16, 'Correct, pense à arrêter la boucle quand le tableau est trié.', '2026-11-20 09:00:00') ON CONFLICT (exercise_id, student_id) DO NOTHING;
@@ -34,6 +34,15 @@ INSERT INTO submission (id, exercise_id, student_id, content, submitted_at, raw_
 INSERT INTO submission (id, exercise_id, student_id, content, submitted_at, raw_points, feedback, graded_at) VALUES (10, 3, 4, 'SELECT ...', '2026-11-19 09:00:00', 30, 'Correct.', '2026-11-22 10:05:00') ON CONFLICT (exercise_id, student_id) DO NOTHING;
 INSERT INTO submission (id, exercise_id, student_id, content, submitted_at, raw_points, feedback, graded_at) VALUES (11, 3, 5, 'SELECT ...', '2026-11-17 18:30:00', 27.5, 'Attention aux jointures externes.', '2026-11-22 10:10:00') ON CONFLICT (exercise_id, student_id) DO NOTHING;
 INSERT INTO submission (id, exercise_id, student_id, content, submitted_at) VALUES (12, 3, 6, 'SELECT ...', '2026-11-17 23:50:00') ON CONFLICT (exercise_id, student_id) DO NOTHING;
+
+-- Countdown starts for the timed exercise 2 (30 minutes used each)
+INSERT INTO exercise_start (exercise_id, student_id, started_at) VALUES (2, 1, '2026-11-13 19:45:00') ON CONFLICT (exercise_id, student_id) DO NOTHING;
+INSERT INTO exercise_start (exercise_id, student_id, started_at) VALUES (2, 2, '2026-11-15 08:10:00') ON CONFLICT (exercise_id, student_id) DO NOTHING;
+INSERT INTO exercise_start (exercise_id, student_id, started_at) VALUES (2, 3, '2026-11-14 10:30:00') ON CONFLICT (exercise_id, student_id) DO NOTHING;
+
+-- Fill the C3 columns for a database created before C3
+UPDATE exercise SET duration_minutes = 60 WHERE id = 2 AND duration_minutes IS NULL;
+UPDATE exercise SET duration_minutes = 45, deadline = NULL WHERE id = 5 AND duration_minutes IS NULL;
 
 -- Realign the sequences after inserting explicit ids
 SELECT setval(pg_get_serial_sequence('teacher', 'id'), (SELECT MAX(id) FROM teacher));

@@ -34,6 +34,45 @@ public class SubmissionController {
     @Autowired
     private SmsSender smsSender;
 
+    @PostMapping("/exercises/{id}/start")
+    public ResponseEntity<?> start(@PathVariable long id, @RequestBody(required = false) Map<String, Object> body) {
+        if (body == null || body.get("studentId") == null) {
+            return ResponseEntity.badRequest().body(Map.of("error", "studentId est obligatoire"));
+        }
+        long studentId = ((Number) body.get("studentId")).longValue();
+
+        List<Map<String, Object>> exercises = jdbcTemplate.queryForList("SELECT * FROM exercise WHERE id = ?", id);
+        if (exercises.isEmpty()) {
+            return ResponseEntity.status(404).body(Map.of("error", "Exercice introuvable"));
+        }
+        List<Map<String, Object>> students = jdbcTemplate.queryForList("SELECT * FROM student WHERE id = ?", studentId);
+        if (students.isEmpty()) {
+            return ResponseEntity.status(404).body(Map.of("error", "Étudiant introuvable"));
+        }
+
+        // Le décompte démarre au premier appel : rouvrir l'exercice ne le remet pas à zéro.
+        List<Map<String, Object>> starts = jdbcTemplate.queryForList(
+                "SELECT started_at FROM exercise_start WHERE exercise_id = ? AND student_id = ?",
+                id, studentId);
+        LocalDateTime now = LocalDateTime.now();
+        if (starts.isEmpty()) {
+            jdbcTemplate.update(
+                    "INSERT INTO exercise_start (exercise_id, student_id, started_at) VALUES (?, ?, ?)",
+                    id, studentId, Timestamp.valueOf(now));
+        } else {
+            now = ((Timestamp) starts.get(0).get("started_at")).toLocalDateTime();
+        }
+
+        Integer duration = (Integer) exercises.get(0).get("duration_minutes");
+        Map<String, Object> result = new HashMap<>();
+        result.put("exerciseId", id);
+        result.put("studentId", studentId);
+        result.put("startedAt", now);
+        result.put("durationMinutes", duration);
+        result.put("endsAt", duration == null ? null : now.plusMinutes(duration));
+        return ResponseEntity.ok(result);
+    }
+
     @PostMapping("/exercises/{id}/submissions")
     public ResponseEntity<?> submit(@PathVariable long id, @RequestBody Map<String, Object> body) {
         if (body.get("studentId") == null) {
@@ -63,9 +102,30 @@ public class SubmissionController {
             return ResponseEntity.status(409).body(Map.of("error", "Cet étudiant a déjà soumis cet exercice"));
         }
 
-        LocalDate deadline = ((java.sql.Date) exercises.get(0).get("deadline")).toLocalDate();
+        LocalDate deadline = exercises.get(0).get("deadline") == null ? null
+                : ((java.sql.Date) exercises.get(0).get("deadline")).toLocalDate();
+        Integer duration = (Integer) exercises.get(0).get("duration_minutes");
         LocalDateTime now = LocalDateTime.now();
-        boolean late = now.toLocalDate().isAfter(deadline);
+
+        // Exercice minuté : le décompte part du premier passage par /start.
+        if (duration != null) {
+            List<Map<String, Object>> starts = jdbcTemplate.queryForList(
+                    "SELECT started_at FROM exercise_start WHERE exercise_id = ? AND student_id = ?",
+                    id, studentId);
+            if (starts.isEmpty()) {
+                return ResponseEntity.status(409).body(Map.of("error",
+                        "Ouvrez d'abord l'exercice avec POST /exercises/" + id + "/start"));
+            }
+            LocalDateTime startedAt = ((Timestamp) starts.get(0).get("started_at")).toLocalDateTime();
+            if (now.isAfter(startedAt.plusMinutes(duration))) {
+                long used = ChronoUnit.MINUTES.between(startedAt, now);
+                return ResponseEntity.status(422).body(Map.of("error",
+                        "Délai dépassé : la durée de " + duration + " minutes est écoulée ("
+                                + used + " minutes utilisées)"));
+            }
+        }
+
+        boolean late = deadline != null && now.toLocalDate().isAfter(deadline);
 
         jdbcTemplate.update(
                 "INSERT INTO submission (exercise_id, student_id, content, repo_url, submitted_at) VALUES (?, ?, ?, ?, ?)",
@@ -89,7 +149,8 @@ public class SubmissionController {
             return ResponseEntity.status(404).body(Map.of("error", "Soumission introuvable"));
         }
         Map<String, Object> row = rows.get(0);
-        LocalDate deadline = ((java.sql.Date) row.get("deadline")).toLocalDate();
+        LocalDate deadline = row.get("deadline") == null ? null
+                : ((java.sql.Date) row.get("deadline")).toLocalDate();
         LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
 
         Map<String, Object> result = new HashMap<>();
@@ -99,7 +160,7 @@ public class SubmissionController {
         result.put("content", row.get("content"));
         result.put("repoUrl", row.get("repo_url"));
         result.put("submittedAt", submittedAt);
-        result.put("late", submittedAt.toLocalDate().isAfter(deadline));
+        result.put("late", deadline != null && submittedAt.toLocalDate().isAfter(deadline));
         if (row.get("raw_points") != null) {
             BigDecimal raw = (BigDecimal) row.get("raw_points");
             BigDecimal max = (BigDecimal) row.get("max_points");
@@ -136,9 +197,10 @@ public class SubmissionController {
                 points, feedback, id);
 
         // grade out of 20
-        LocalDate deadline = ((java.sql.Date) row.get("deadline")).toLocalDate();
+        LocalDate deadline = row.get("deadline") == null ? null
+                : ((java.sql.Date) row.get("deadline")).toLocalDate();
         LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
-        boolean late = submittedAt.toLocalDate().isAfter(deadline);
+        boolean late = deadline != null && submittedAt.toLocalDate().isAfter(deadline);
         BigDecimal grade = gradeOutOf20(BigDecimal.valueOf(points), (BigDecimal) row.get("max_points"),
                 deadline, submittedAt);
 
@@ -192,7 +254,7 @@ public class SubmissionController {
     // Jours de retard entamés : 0 si la soumission est rendue le jour de
     // l'échéance ou avant, sinon le nombre de jours écoulés depuis l'échéance.
     private static int daysLate(LocalDate deadline, LocalDateTime submittedAt) {
-        if (!submittedAt.toLocalDate().isAfter(deadline)) {
+        if (deadline == null || !submittedAt.toLocalDate().isAfter(deadline)) {
             return 0;
         }
         return (int) ChronoUnit.DAYS.between(deadline, submittedAt.toLocalDate());
